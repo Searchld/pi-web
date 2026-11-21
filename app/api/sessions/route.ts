@@ -1,5 +1,4 @@
 import { NextResponse } from "next/server";
-import { jsonResponse } from "@/lib/json-response";
 import {
   attachSessionProjectInfo,
   getSessionListVersion,
@@ -51,7 +50,7 @@ export async function GET(req: Request) {
     const visibleSessionIds = workspace ? new Set(visibleSessions.map((session) => session.id)) : undefined;
     const visible = (ids: string[]) => visibleSessionIds ? ids.filter((id) => visibleSessionIds.has(id)) : ids;
     const sessions = withSubagentDisplayStatus(visibleSessions);
-    return perf?.attach(jsonResponse(
+    return perf?.attach(NextResponse.json(
       {
         sessions,
         sessionListVersion,
@@ -60,7 +59,7 @@ export async function GET(req: Request) {
         completionNotificationSuppressedSessionIds: visible(getCompletionNotificationSuppressedRpcSessionIds()),
       },
       { headers: { "Cache-Control": "no-store" } },
-    )) ?? jsonResponse(
+    )) ?? NextResponse.json(
       {
         sessions,
         sessionListVersion,
