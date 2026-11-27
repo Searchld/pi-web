@@ -1433,7 +1433,6 @@ a.session-tree-main {
 .sidebar-list-mode-toggle {
   border-left: 1px solid var(--border);
 }
-}
 
 .sidebar-new-button:disabled {
   color: var(--text-dim);
