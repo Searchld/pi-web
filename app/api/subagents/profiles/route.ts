@@ -11,6 +11,7 @@ import {
 import { writeDisabledBuiltInSubagent } from "@/lib/subagent-settings";
 import { requireRuoyiSettingsAccess, requireRuoyiSharedSettingsWriteAccess, requireRuoyiOwnWorkspace } from "@/lib/ruoyi-settings-access";
 import { isRuoyiIntegrationEnabled } from "@/lib/ruoyi-identity";
+import { errorMessage } from "@/lib/errors";
 
 export const dynamic = "force-dynamic";
 
@@ -41,7 +42,7 @@ export async function GET(req: Request) {
     if (workspaceDenied) return workspaceDenied;
     return NextResponse.json({ profiles: listSubagentProfileSources(cwd) });
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    const message = errorMessage(error);
     return NextResponse.json({ error: message }, { status: message === "Access denied" ? 403 : 400 });
   }
 }
@@ -65,7 +66,7 @@ export async function PUT(req: Request) {
     }
     return NextResponse.json({ profile: saveSubagentProfile(cwd, scope, body.profile) });
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    const message = errorMessage(error);
     return NextResponse.json({ error: message }, { status: message === "Access denied" ? 403 : 400 });
   }
 }
@@ -117,7 +118,7 @@ export async function PATCH(req: Request) {
     };
     return NextResponse.json({ profile: saveSubagentProfile(cwd, scope, { ...profile, enabled: body.enabled }) });
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    const message = errorMessage(error);
     return NextResponse.json({ error: message }, { status: message === "Access denied" ? 403 : 400 });
   }
 }
@@ -135,7 +136,7 @@ export async function DELETE(req: Request) {
     deleteSubagentProfile(cwd, scope, body.name);
     return NextResponse.json({ ok: true });
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    const message = errorMessage(error);
     return NextResponse.json({ error: message }, { status: message === "Access denied" ? 403 : 400 });
   }
 }

@@ -3,6 +3,7 @@
 import { useI18n } from "@/hooks/useI18n";
 import { getFileName } from "@/lib/file-paths";
 import type { WrittenFile } from "@/lib/turn-written-files";
+import type { FileLinkTarget } from "@/lib/file-links";
 import { getFileIcon } from "./FileIcons";
 
 /**
@@ -12,7 +13,7 @@ import { getFileIcon } from "./FileIcons";
  */
 export function TurnWrittenFiles({ files, onOpenFile, allowDownload }: {
   files: WrittenFile[];
-  onOpenFile?: (filePath: string, page?: number, options?: { download?: boolean }) => void;
+  onOpenFile?: (filePath: string, target?: FileLinkTarget & { download?: boolean }) => void;
   allowDownload?: boolean;
 }) {
   const { t } = useI18n();
@@ -47,7 +48,7 @@ export function TurnWrittenFiles({ files, onOpenFile, allowDownload }: {
             <span>{name}</span>
           </button>
           {allowDownload && onOpenFile && (
-            <button type="button" onClick={() => onOpenFile(filePath, undefined, { download: true })}
+            <button type="button" onClick={() => onOpenFile(filePath, { download: true })}
               aria-label={`下载 ${name}`}
               style={{ padding: "2px 8px", fontSize: 12, color: "var(--text)", background: "var(--bg-subtle)", border: "1px solid var(--border)", borderRadius: 6, cursor: "pointer" }}>
               下载

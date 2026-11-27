@@ -4,6 +4,7 @@ import { addWorktree, findCurrentWorktreePath, listWorktrees, removeWorktree, re
 import { allowFileRoot, getAllowedFileRoots, isExistingFilePathAllowed, isFilePathAllowed } from "@/lib/file-access";
 import { projectIdentityKey } from "@/lib/project-identity";
 import { isRuoyiIntegrationEnabled } from "@/lib/ruoyi-identity";
+import { errorMessage } from "@/lib/errors";
 
 function ruoyiDisabled() {
   return isRuoyiIntegrationEnabled()
@@ -85,7 +86,7 @@ export async function POST(req: Request) {
     const result = await addWorktree(body.cwd, body.branch);
     return NextResponse.json(result);
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    const message = errorMessage(error);
     if (error instanceof WorktreeBranchInUseError) {
       return NextResponse.json(
         {
@@ -119,7 +120,7 @@ export async function DELETE(req: Request) {
     await removeWorktree(body.cwd, body.path, body.force === true);
     return NextResponse.json({ success: true });
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    const message = errorMessage(error);
     // Git refuses some worktree removals without --force, including worktrees
     // with submodule state. Surface that so the UI can offer confirmation.
     const dirty = worktreeRemovalRequiresForce(message);

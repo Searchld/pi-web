@@ -8,6 +8,7 @@ import {
   isApiRequestAllowed,
   isApiRequestHostAllowed,
 } from "@/lib/request-security";
+import { pageFramingHeaders } from "@/lib/frame-ancestors";
 import {
   isValidWebSessionToken,
   isValidBasicAuthorization,
@@ -42,12 +43,78 @@ function tooManyAttempts(retryAfterMs: number): NextResponse {
   });
 }
 
-export async function proxy(request: NextRequest) {
+function requestPathname(request: NextRequest): string {
   const basePath = request.nextUrl.basePath;
-  const pathname = basePath && request.nextUrl.pathname.startsWith(basePath)
+  return basePath && request.nextUrl.pathname.startsWith(basePath)
     ? request.nextUrl.pathname.slice(basePath.length) || "/"
     : request.nextUrl.pathname;
-  const isApiRequest = pathname === "/api" || pathname.startsWith("/api/");
+}
+
+function isApiPath(pathname: string): boolean {
+  return pathname === "/api" || pathname.startsWith("/api/");
+}
+
+export function proxy(request: NextRequest): NextResponse | Promise<NextResponse> {
+  const pathname = requestPathname(request);
+  const addFraming = (response: NextResponse) => {
+    if (!isApiPath(pathname)) {
+      const origins = process.env.RUOYI_API_BASE_URL?.trim()
+        ? getRuoyiEmbedOrigins(process.env.NEXT_PUBLIC_RUOYI_EMBED_ORIGIN) : [];
+      const sources = [process.env.PI_WEB_FRAME_ANCESTORS, ...origins].filter(Boolean).join(",");
+      for (const [key, value] of pageFramingHeaders(sources)) response.headers.set(key, value);
+    }
+    return response;
+  };
+  if (!process.env.RUOYI_API_BASE_URL?.trim()) {
+    return addFraming(routeRequestWithoutRuoyi(request));
+  }
+  return routeRequest(request).then(addFraming);
+}
+
+function routeRequestWithoutRuoyi(request: NextRequest): NextResponse {
+  const pathname = requestPathname(request);
+  const isApiRequest = isApiPath(pathname);
+  const isTrustedRequest = isApiRequest
+    ? isApiRequestAllowed(request)
+    : isApiRequestHostAllowed(request);
+  if (!isTrustedRequest) {
+    if (!isApiRequest) return new NextResponse("Untrusted request", { status: 403 });
+    return NextResponse.json({ error: "Untrusted API request" }, { status: 403 });
+  }
+  const password = process.env.PI_WEB_PASSWORD;
+  if (!isWebPasswordEnabled(password)) {
+    if (pathname === "/login") return NextResponse.redirect(new URL("/", request.url));
+    return NextResponse.next();
+  }
+  let authenticated = isValidWebSessionToken(request.cookies.get(PI_WEB_SESSION_COOKIE)?.value, password);
+  const authorization = isApiRequest ? request.headers.get("authorization") : null;
+  if (!authenticated && authorization && /^Basic\s/i.test(authorization)) {
+    const retryAfterMs = getAuthRetryAfterMs();
+    if (retryAfterMs > 0) return tooManyAttempts(retryAfterMs);
+    authenticated = isValidBasicAuthorization(authorization, password);
+    if (!authenticated) recordAuthFailure();
+  }
+  if (pathname === "/login") return authenticated
+    ? NextResponse.redirect(new URL("/", request.url))
+    : NextResponse.next();
+  if (pathname === "/api/web-auth") return NextResponse.next();
+  if (!authenticated) {
+    if (!isApiRequest) {
+      const loginUrl = new URL("/login", request.url);
+      if (request.nextUrl.search) loginUrl.searchParams.set("next", `${request.nextUrl.pathname}${request.nextUrl.search}`);
+      return NextResponse.redirect(loginUrl);
+    }
+    return new NextResponse("Authentication required", {
+      status: 401,
+      headers: { "Cache-Control": "no-store", "WWW-Authenticate": 'Basic realm="Pi Web", charset="UTF-8"' },
+    });
+  }
+  return NextResponse.next();
+}
+
+async function routeRequest(request: NextRequest): Promise<NextResponse> {
+  const pathname = requestPathname(request);
+  const isApiRequest = isApiPath(pathname);
   const isTrustedRequest = isApiRequest
     ? isApiRequestAllowed(request)
     : isApiRequestHostAllowed(request);
@@ -72,61 +139,9 @@ export async function proxy(request: NextRequest) {
         });
       }
     }
-    const response = NextResponse.next();
-    if (!isApiRequest) {
-      const origins = getRuoyiEmbedOrigins(process.env.NEXT_PUBLIC_RUOYI_EMBED_ORIGIN);
-      if (origins.length) response.headers.set("Content-Security-Policy", `frame-ancestors 'self' ${origins.join(" ")}`);
-    }
-    return response;
-  }
-
-  const password = process.env.PI_WEB_PASSWORD;
-  if (!isWebPasswordEnabled(password)) {
-    if (pathname === "/login") {
-      return NextResponse.redirect(new URL("/", request.url));
-    }
     return NextResponse.next();
   }
-
-  let authenticated = isValidWebSessionToken(request.cookies.get(PI_WEB_SESSION_COOKIE)?.value, password);
-  const authorization = isApiRequest ? request.headers.get("authorization") : null;
-  if (!authenticated && authorization && /^Basic\s/i.test(authorization)) {
-    // Every Basic header is a password guess, so it shares the login form's
-    // throttle; otherwise any API path (or GET /api/web-auth) answers guesses
-    // at full speed. While blocked even the right password is refused, or the
-    // answer would leak. A success does not reset the counter: Basic clients
-    // authenticate on every request, and each reset would hand an interleaved
-    // guesser a fresh short block.
-    const retryAfterMs = getAuthRetryAfterMs();
-    if (retryAfterMs > 0) return tooManyAttempts(retryAfterMs);
-    authenticated = isValidBasicAuthorization(authorization, password);
-    if (!authenticated) recordAuthFailure();
-  }
-  if (pathname === "/login") {
-    return authenticated
-      ? NextResponse.redirect(new URL("/", request.url))
-      : NextResponse.next();
-  }
-  if (pathname === "/api/web-auth") return NextResponse.next();
-
-  if (!authenticated) {
-    if (!isApiRequest) {
-      const loginUrl = new URL("/login", request.url);
-      if (request.nextUrl.search) {
-        loginUrl.searchParams.set("next", `${request.nextUrl.pathname}${request.nextUrl.search}`);
-      }
-      return NextResponse.redirect(loginUrl);
-    }
-    return new NextResponse("Authentication required", {
-      status: 401,
-      headers: {
-        "Cache-Control": "no-store",
-        "WWW-Authenticate": 'Basic realm="Pi Web", charset="UTF-8"',
-      },
-    });
-  }
-
-  return NextResponse.next();
+  return routeRequestWithoutRuoyi(request);
 }
 
 export const config = { matcher: ["/", "/login", "/api/:path*", "/xi-web", "/xi-web/:path*"] };

@@ -4,6 +4,9 @@ import test from "node:test";
 
 const routes = [
   ["general", "app/api/tools/settings/route.ts"],
+  ["general", "app/api/http-proxy/route.ts"],
+  ["general", "app/api/queue-modes/route.ts"],
+  ["general", "app/api/notices/route.ts"],
   ["general", "app/api/ruoyi-system-prompt/route.ts"],
   ["models", "app/api/models-config/route.ts"],
   ["models", "app/api/models-config/catalog/route.ts"],
@@ -44,7 +47,7 @@ test("RuoYi shared resource writes require an administrator and use global scope
   const agents = await readFile("app/api/subagents/profiles/route.ts", "utf8");
   assert.match(skills, /requireRuoyiSharedSettingsWriteAccess/);
   assert.match(skills, /isRuoyiIntegrationEnabled\(\) \|\| scope !== "project"/);
-  assert.match(plugins, /isRuoyiIntegrationEnabled\(\) \? "global" : readScope\(body.scope\)/);
+  assert.match(plugins, /isRuoyiIntegrationEnabled\(\) \? "global" : toPluginScope\(body.scope\)/);
   assert.match(agents, /isRuoyiIntegrationEnabled\(\) \? "global" : requestedScope/);
 });
 

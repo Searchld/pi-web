@@ -1,9 +1,12 @@
+import { getBrowserStorage } from "./browser-storage";
+import { RECENT_SECTIONS, type RecentSection, type SidebarListMode } from "./session-tree";
+
 /**
  * Per-browser sidebar preferences: the active tab (sessions or files), the
  * user's explicit project group expand/collapse choices, the archive view's
- * folded projects, whether the pinned section and RuoYi historical time groups are collapsed,
- * whether the files section is collapsed, whether ignored files are shown,
- * the Git changes view mode, and folders found outside git.
+ * folded projects, the pinned section and recent date groups, whether the session list
+ * uses project or recent mode, whether the files section is collapsed, whether
+ * ignored files are shown, the Git changes view mode, and folders found outside git.
  * Best-effort localStorage, like the other sidebar memories: privacy mode or
  * quota errors fall back to defaults.
  */
@@ -20,6 +23,8 @@ const LEGACY_GROUP_EXPANSION_STORAGE_KEY = "pi-web:sidebar-groups";
 const ARCHIVE_COLLAPSED_STORAGE_KEY = "pi-web:sidebar-archive-collapsed";
 const PINNED_COLLAPSED_STORAGE_KEY = "pi-web:sidebar-pins-collapsed";
 const RECENT_TIME_GROUPS_COLLAPSED_STORAGE_KEY = "pi-web:sidebar-recent-time-groups-collapsed";
+const LIST_MODE_STORAGE_KEY = "pi-web:sidebar-list-mode";
+const RECENT_COLLAPSED_STORAGE_KEY = "pi-web:sidebar-recent-collapsed";
 const SHOW_IGNORED_FILES_STORAGE_KEY = "pi-web:sidebar-files-show-ignored";
 const FILES_COLLAPSED_STORAGE_KEY = "pi-web:sidebar-files-collapsed";
 const CHANGES_VIEW_MODE_STORAGE_KEY = "pi-web:sidebar-changes-view-mode";
@@ -45,15 +50,6 @@ interface StorageLike {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
   removeItem?(key: string): void;
-}
-
-function getBrowserStorage(): StorageLike | null {
-  if (typeof window === "undefined") return null;
-  try {
-    return window.localStorage;
-  } catch {
-    return null;
-  }
 }
 
 export function loadSidebarTab(storage: StorageLike | null = getBrowserStorage()): SidebarTab {
@@ -194,23 +190,37 @@ export function loadRecentTimeGroupsCollapsed(storage: StorageLike | null = getB
     const value: unknown = raw === null ? [] : JSON.parse(raw);
     if (!Array.isArray(value)) return [];
     return [...new Set(value.filter((group): group is string => group === "seven-days" || group === "earlier"))];
-  } catch {
-    return [];
-  }
+  } catch { return []; }
 }
 
-export function saveRecentTimeGroupsCollapsed(
-  groups: readonly string[],
-  storage: StorageLike | null = getBrowserStorage(),
-): void {
+export function saveRecentTimeGroupsCollapsed(groups: readonly string[], storage: StorageLike | null = getBrowserStorage()): void {
   if (!storage) return;
   try {
-    storage.setItem(RECENT_TIME_GROUPS_COLLAPSED_STORAGE_KEY, JSON.stringify(
-      [...new Set(groups.filter((group) => group === "seven-days" || group === "earlier"))],
-    ));
-  } catch {
-    // Persistence is best-effort.
-  }
+    storage.setItem(RECENT_TIME_GROUPS_COLLAPSED_STORAGE_KEY, JSON.stringify([...new Set(groups.filter((group) => group === "seven-days" || group === "earlier"))]));
+  } catch { /* Persistence is best-effort. */ }
+}
+
+/** The session list's mode: by project unless the browser saved the recent list. */
+export function loadListMode(storage: StorageLike | null = getBrowserStorage()): SidebarListMode {
+  if (!storage) return "projects";
+  try { return storage.getItem(LIST_MODE_STORAGE_KEY) === "recent" ? "recent" : "projects"; } catch { return "projects"; }
+}
+export function saveListMode(mode: SidebarListMode, storage: StorageLike | null = getBrowserStorage()): void {
+  if (!storage) return;
+  try { storage.setItem(LIST_MODE_STORAGE_KEY, mode); } catch { /* Persistence is best-effort. */ }
+}
+/** The recent list's folded date sections; open unless saved here. */
+export function loadRecentCollapsed(storage: StorageLike | null = getBrowserStorage()): RecentSection[] {
+  if (!storage) return [];
+  try {
+    const raw = storage.getItem(RECENT_COLLAPSED_STORAGE_KEY);
+    const value: unknown = raw === null ? [] : JSON.parse(raw);
+    return Array.isArray(value) ? RECENT_SECTIONS.filter((section) => value.includes(section)) : [];
+  } catch { return []; }
+}
+export function saveRecentCollapsed(sections: readonly RecentSection[], storage: StorageLike | null = getBrowserStorage()): void {
+  if (!storage) return;
+  try { storage.setItem(RECENT_COLLAPSED_STORAGE_KEY, JSON.stringify(RECENT_SECTIONS.filter((section) => sections.includes(section)))); } catch { /* Persistence is best-effort. */ }
 }
 
 /** The files tab's (or section's) ignored-files switch; off unless the browser saved it on. */
