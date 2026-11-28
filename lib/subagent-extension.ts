@@ -258,6 +258,33 @@ export function subagentNotificationText(run: SubagentRunInfo): string {
   return `${SUBAGENT_NOTIFICATION_PREFIX}This report is from a resumed run of subagent ${run.sessionId}; it supersedes any earlier report from the same subagent.\n\n${text}`;
 }
 
+const DEFAULT_SUBAGENT_TYPE = "general-purpose";
+
+function enabledProfileNames(getProfiles: SubagentProfileProvider): string[] {
+  return getProfiles().filter((profile) => profile.enabled).map((profile) => profile.name);
+}
+
+function availableTypesText(names: readonly string[]): string {
+  return names.length > 0 ? names.join(", ") : "none";
+}
+
+function defaultSubagentType(names: readonly string[]): string | undefined {
+  return names.find((name) => name.toLowerCase() === DEFAULT_SUBAGENT_TYPE);
+}
+
+/**
+ * The type a new subagent starts with. The default is read again here, not taken from the tool
+ * description: Settings can switch general-purpose on or off while the session stays open.
+ */
+function newSubagentProfile(requested: string | undefined, getProfiles: SubagentProfileProvider): string {
+  const named = requested?.trim();
+  if (named) return named;
+  const names = enabledProfileNames(getProfiles);
+  const profile = defaultSubagentType(names);
+  if (!profile) throw new Error(`subagent_type is required: ${DEFAULT_SUBAGENT_TYPE} is not enabled. Available types: ${availableTypesText(names)}.`);
+  return profile;
+}
+
 export function createSubagentExtension(
   runtime: SubagentExtensionRuntime,
   getProfiles: SubagentProfileProvider,
@@ -275,8 +302,11 @@ export function createSubagentExtension(
       };
       const profiles = getProfiles().filter((profile) => profile.enabled);
       const profileNames = profiles.map((profile) => profile.name);
-      const availableTypes = profileNames.length > 0 ? profileNames.join(", ") : "none";
-      const defaultProfile = profiles[0]?.name ?? "general-purpose";
+      // 新建子 Agent 只有在 general-purpose 启用时才可省略类型。
+      const defaultType = defaultSubagentType(profileNames);
+      const subagentTypeDescription = `Configured agent profile. Available types: ${availableTypesText(profileNames)}. ${
+        defaultType ? `Default: ${defaultType}.` : "Required for a new subagent."
+      }`;
       if (isAllowed("Agent")) pi.registerTool(defineTool({
         name: "Agent",
         label: "Agent",
@@ -290,7 +320,7 @@ export function createSubagentExtension(
         ],
         executionMode: "parallel",
         parameters: Type.Object({
-          subagent_type: Type.Optional(Type.String({ description: `Configured agent profile. Available types: ${availableTypes}. Default: ${defaultProfile}.` })),
+          subagent_type: Type.Optional(Type.String({ description: subagentTypeDescription })),
           prompt: Type.String({ description: "The complete task for the subagent." }),
           resume: Type.Optional(Type.String({ description: "Existing session ID to continue with its current profile, model, thinking, and context. Omit new-session options." })),
           input_files: Type.Optional(Type.Array(Type.String(), {
@@ -350,7 +380,7 @@ export function createSubagentExtension(
               : await runtime.start({
               parentContext: ctx,
               parentToolCallId: toolCallId,
-              profile: params.subagent_type ?? defaultProfile,
+              profile: newSubagentProfile(params.subagent_type, getProfiles),
               task: params.prompt,
               ...(params.input_files ? { inputFiles: params.input_files } : {}),
               description: params.description,

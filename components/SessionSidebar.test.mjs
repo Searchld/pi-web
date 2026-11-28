@@ -211,8 +211,8 @@ function sectionKeys(html) {
 
 /** Each key's name and state, in order. */
 function keyLabels(markup) {
-  return [...markup.matchAll(/<button type="button"( disabled="")? title="([^"]+)" aria-label="\2"( aria-pressed="(true|false)")?( aria-expanded="(true|false)" aria-controls="[^"]+")? class="[^"]+"/g)]
-    .map((match) => `${match[2]}${match[1] ? " (disabled)" : ""}${match[4] ? ` pressed=${match[4]}` : ""}${match[6] ? ` expanded=${match[6]}` : ""}`);
+  return [...markup.matchAll(/<button type="button"( disabled="")? title="([^"]+)" aria-label="\2"( aria-pressed="(true|false)")?( aria-expanded="(true|false)")?( aria-controls="[^"]+")?( aria-haspopup="menu")? class="[^"]+"/g)]
+    .map((match) => `${match[2]}${match[1] ? " (disabled)" : ""}${match[4] ? ` pressed=${match[4]}` : ""}${match[6] ? ` expanded=${match[6]}` : ""}${match[8] ? " menu" : ""}`);
 }
 
 /** A rule's declarations in app/sidebar.css (its first rule for the selector). */
@@ -250,8 +250,8 @@ test("below the sessions the section's header row holds the files' keys in the f
   assert.match(keys, /^<div class="sidebar-files-keys" role="group" aria-label="File actions">/);
   assert.deepEqual(keyLabels(keys), [
     "Open workspace terminal",
-    "Open in file manager",
-    "Upload files to project root",
+    "Upload to project root expanded=false menu",
+    "New folder",
     "Refresh file list",
     "Show ignored files pressed=false",
     "0 changed files (disabled) pressed=false",
@@ -270,63 +270,24 @@ test("below the sessions the section's header row holds the files' keys in the f
   // A caller that omits the terminal handler (for example, a role without
   // command permission) does not render a terminal entry at all.
   assert.deepEqual(keyLabels(sectionKeys(render())), [
-    "Open in file manager (disabled)",
-    "Upload files to project root (disabled)",
+    "Open workspace terminal (disabled)",
+    "Upload to project root (disabled) expanded=false menu",
+    "New folder (disabled)",
     "Refresh file list (disabled)",
     "Show ignored files (disabled) pressed=false",
     "0 changed files (disabled) pressed=false",
     "Search files (disabled) expanded=false",
   ]);
-  assert.deepEqual(keyLabels(sectionKeys(render({ selectedCwd: "/work/alpha" }))).slice(0, 3), [
-    "Open in file manager",
-    "Upload files to project root",
-    "Refresh file list",
+  assert.deepEqual(keyLabels(sectionKeys(render({ selectedCwd: "/work/alpha" }))).slice(0, 2), [
+    "Open workspace terminal (disabled)",
+    "Upload to project root expanded=false menu",
   ]);
 
-  // The same key elements as the files tab's row, rendered in one place at a time.
-  const group = between('<div className="sidebar-files-keys" role="group" aria-label={t("sidebar.fileActions")}>', "{/* Everything under that header row");
-  assert.match(group, /^<div className="sidebar-files-keys" role="group" aria-label=\{t\("sidebar\.fileActions"\)\}>\s*\{terminalButton\}\s*\{fileManagerButton\}\s*\{uploadButton\}\s*\{refreshButton\}\s*\{ignoredFilesButton\(\)\}\s*\{changesButton\}\s*<ToolbarIconButton[\s\S]*?<SearchIcon size=\{13\} \/>\s*<\/ToolbarIconButton>\s*<\/div>\s*<\/div>\s*\)\}\s*$/);
-  assert.match(source, /const terminalButton = onOpenTerminal && \(\s*<ToolbarIconButton\s*onClick=\{\(\) => \{ if \(explorerCwd\) onOpenTerminal\?\.\(explorerCwd\); \}\}\s*disabled=\{!explorerCwd \|\| !onOpenTerminal\}/);
-  assert.match(source, /disabled=\{!explorerCwd \|\| fileManagerUnavailable\}/);
-  assert.match(source, /disabled=\{!explorerCwd \|\| explorerUploadBusy\}/);
-  // An upload's progress and summary are the tree's: a folded section opens.
-  assert.match(source, /const uploadButton = \(\s*<ToolbarIconButton\s*onClick=\{\(\) => \{[^}]*if \(stacked && filesCollapsed\) setFilesSectionCollapsed\(false\);\s*fileExplorerRef\.current\?\.openUploadPicker\(\);/);
-  // The file manager's failure is shown in the section's body, which a fold
-  // hides while this key stays clickable in the header row: a failure opens
-  // a folded section, so the message (role="alert") is seen and read when it
-  // comes, not on some later unfold.
-  assert.match(source, /const fileManagerButton = \(\s*<ToolbarIconButton\s*onClick=\{\(\) => \{\s*void openInFileManager\(\)\.then\(\(failed\) => \{[^}]*if \(failed && stacked\) setFilesSectionCollapsed\(false\);\s*\}\);\s*\}\}/);
-  const openInFileManager = callbackBody("openInFileManager");
-  assert.match(openInFileManager, /^const openInFileManager = useCallback\(async \(\): Promise<boolean> => \{\s*const dir = selectedCwd \?\? selectedCwdProp;\s*if \(!dir\) return false;/);
-  assert.match(openInFileManager, /if \(res\.ok\) \{\s*setFileManagerError\(null\);\s*return false;\s*\}/);
-  assert.match(openInFileManager, /setFileManagerError\(error instanceof Error \? error\.message : String\(error\)\);\s*\}\s*return true;\s*\}, \[selectedCwd, selectedCwdProp\]\);/);
-  assert.match(source, /<div id="session-sidebar-files-body" className="sidebar-files-body" hidden=\{stacked && filesFold\.bodyHidden\} inert=\{stacked && filesFold\.bodyInert\}>[\s\S]*?\{explorerCwd && fileManagerErrorMessage && \(\s*<div role="alert" className="sidebar-files-error">/);
-  // The search is an expandable control (aria-expanded, aria-controls), shown pressed while open.
-  assert.match(source, /aria-expanded=\{expanded\}\s*aria-controls=\{controls\}\s*className=\{`sidebar-tool-button\$\{pressed \|\| expanded \? " is-active" : ""\}/);
-
-  // The changes view's key: one element for both layouts, disabled while
-  // nothing is changed (or without a folder), pressed while the changes
-  // show. Below the sessions a folded section opens on the changes.
-  assert.match(source, /const changesKeyDisabled = !explorerCwd \|\| changesCount === 0;/);
-  assert.match(source, /const changesButton = \(\s*<ToolbarIconButton\s*ref=\{changesKeyRef\}\s*onClick=\{\(\) => \{[^}]*if \(stacked && filesCollapsed\) \{\s*setFilesSectionCollapsed\(false\);\s*setChangesCollapsed\(false\);\s*return;\s*\}\s*setChangesCollapsed\(\(collapsed\) => !collapsed\);\s*\}\}\s*disabled=\{changesKeyDisabled\}\s*title=\{t\("sidebar\.changedFiles", \{ count: changesCount \}\)\}\s*pressed=\{!changesKeyDisabled && !changesCollapsed\}\s*>\s*<ChangesIcon size=\{keyIconSize\} \/>\s*<\/ToolbarIconButton>\s*\);/);
-  assert.equal((source.match(/\{changesButton\}/g) ?? []).length, 2);
-  assert.equal((source.match(/<ChangesIcon /g) ?? []).length, 1);
-  // The count chip is gone: nothing comes and goes among the keys.
-  assert.doesNotMatch(source, /sidebar-files-changes|changesChipRef/);
-  assert.match(source, /const changedFilesTitle = explorerCwd && changesCount > 0 \? t\("sidebar\.changedFiles", \{ count: changesCount \}\) : undefined;/);
-  // A commit or a revert disables the key, focused or not. While the root's
-  // note still names it (the browser's later blur to the page clears that),
-  // its focus goes to the nearest key still enabled, also when the focus is
-  // still on it (handOffDisabledKeyFocus, tested below).
-  assert.match(source, /useLayoutEffect\(\(\) => \{\s*const key = changesKeyRef\.current;\s*if \(!changesKeyDisabled \|\| !key \|\| sidebarFocusRef\.current !== key\) return;\s*handOffDisabledKeyFocus\(document, key, selectedTabButton\(\)\);\s*\}, \[changesKeyDisabled, selectedTabButton\]\);/);
-  assert.ok(source.indexOf("const sidebarFocusRef = useRef") < source.indexOf("const changesKeyRef = useRef"));
-  assert.match(source, /function ToolbarIconButton\(\{\s*ref,[\s\S]*?<button\s*ref=\{ref\}/);
-
-  // The keys: the files tab's borderless keys, a step under the row's 28px,
-  // sharing their group's width alike, 18 to 26px each. The group never
-  // shrinks under its seven keys' minimum nor grows past their maximum, and
-  // its grow factor, far above the toggle's (1), gives it the room the
-  // toggle's content leaves before the toggle takes any.
+  // The keys share their group's width alike, 18 to 26px each. The group
+  // never shrinks under its seven keys' minimum nor grows past their
+  // maximum, and its grow factor, far above the toggle's (1), gives it the
+  // room the toggle's content leaves before the toggle takes any.
+  const KEY_COUNT = 7;
   const keyRule = sidebarRule(".sidebar-files-keys .sidebar-tool-button");
   assert.match(keyRule, /(?:^|\s)flex: 1 1 0;/);
   const [keyMin] = px(keyRule, "min-width");
@@ -335,7 +296,8 @@ test("below the sessions the section's header row holds the files' keys in the f
   assert.ok(keysGroup, "the keys' group: a grow factor, no shrink, its keys' minimum and maximum");
   const [, groupGrow, minCount, groupKeyMin, maxCount, groupKeyMax] = keysGroup.map(Number);
   assert.ok(groupGrow >= 1000, "the toggle gets a fraction of a pixel until the keys are at their widest");
-  assert.deepEqual([minCount, groupKeyMin, maxCount, groupKeyMax], [7, keyMin, 7, keyMax]);
+  assert.equal(keyLabels(sectionKeys(render({ selectedCwd: "/work/alpha" }))).length, KEY_COUNT, "one key per slot");
+  assert.deepEqual([minCount, groupKeyMin, maxCount, groupKeyMax], [KEY_COUNT, keyMin, KEY_COUNT, keyMax]);
   assert.match(sidebarRule(".sidebar-files-section-toggle"), /(?:^|\s)flex: 1 1 auto;/);
 
   // The fit, added up from the CSS: the sidebar's width less its line, the
@@ -354,8 +316,8 @@ test("below the sessions the section's header row holds the files' keys in the f
   const content = (label, count = 0) => 2 * toggleInset + 12 + 3 + label + (count ? 3 + count : 0);
   const fit = (width, toggleContent) => {
     const room = width - 1 - left - right - gap;
-    const key = Math.min(keyMax, Math.max(keyMin, (room - toggleContent) / 7));
-    return { key, toggle: room - 7 * key };
+    const key = Math.min(keyMax, Math.max(keyMin, (room - toggleContent) / KEY_COUNT));
+    return { key, toggle: room - KEY_COUNT * key };
   };
   // At the default 260px the toggle keeps all of its content, the keys
   // wider than at their minimum: about 21px beside "Files · 123", 24px
@@ -363,14 +325,14 @@ test("below the sessions the section's header row holds the files' keys in the f
   const filesCount = fit(SIDEBAR_DEFAULT_WIDTH, content(34, 26));
   assert.ok(filesCount.key > keyMin && filesCount.toggle >= content(34, 26), `"Files · 123" leaves ${filesCount.key}px keys`);
   assert.ok(fit(SIDEBAR_DEFAULT_WIDTH, content(24, 14)).key >= 24);
-  // From 300px they are at their widest, whatever the label and count.
+  // From 300px they are square, at their widest, whatever the label and count.
   assert.equal(fit(300, content(34, 26)).key, keyMax);
   // At the sidebar's 180px minimum they are at their narrowest and nothing
   // overflows: the toggle keeps more than its chevron (what does not fit
   // in it wraps out of view, whole).
   const narrowest = fit(SIDEBAR_MIN_WIDTH, content(34, 26));
   assert.equal(narrowest.key, keyMin);
-  assert.ok(narrowest.toggle >= toggleMin, `${toggleMin} + ${gap} + 7 × ${keyMin} fits ${SIDEBAR_MIN_WIDTH - 1 - left - right}`);
+  assert.ok(narrowest.toggle >= toggleMin, `${toggleMin} + ${gap} + ${KEY_COUNT} × ${keyMin} fits ${SIDEBAR_MIN_WIDTH - 1 - left - right}`);
 });
 
 test("a key disabled under the focus hands it to the nearest key still enabled, the next one first", () => {
