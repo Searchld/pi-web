@@ -1,11 +1,12 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import type { MessageKey } from "@/lib/i18n/types";
 import { useI18n } from "@/hooks/useI18n";
 
 type DemoStep = {
   tone: "input" | "output";
-  messageKey: string;
+  messageKey: MessageKey;
 };
 
 const DEMO_STEPS: DemoStep[] = [

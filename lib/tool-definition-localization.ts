@@ -1,12 +1,12 @@
 import type { ToolEntry } from "./tool-presets";
 
-type Translate = (key: string) => string;
+import type { MessageKey, Translate } from "./i18n/types";
 
 type BuiltinToolTranslations = {
-  name: string;
-  description: string;
-  parameters?: Record<string, string>;
-  guidelines?: string[];
+  name: MessageKey;
+  description: MessageKey;
+  parameters?: Record<string, MessageKey>;
+  guidelines?: MessageKey[];
 };
 
 /**
@@ -117,6 +117,6 @@ export function localizeToolDefinition(tool: ToolEntry, translate: Translate): D
     displayName: translate(translations.name),
     description: translate(translations.description),
     parameters: localizedParameters(tool.parameters, translations, translate),
-    promptGuidelines: translations.guidelines?.map(translate),
+    promptGuidelines: translations.guidelines?.map((key) => translate(key)),
   };
 }

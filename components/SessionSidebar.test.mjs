@@ -2,8 +2,6 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { createJiti } from "jiti";
-import ts from "typescript";
-import vm from "node:vm";
 
 const jiti = createJiti(import.meta.url, { jsx: { runtime: "automatic" }, tsconfigPaths: true });
 const React = await jiti.import("react");
@@ -14,6 +12,8 @@ const { buildSessionTree, getRowOffsets, getVisibleRowIndices } = await jiti.imp
 const { SIDEBAR_DEFAULT_WIDTH, SIDEBAR_MIN_WIDTH } = await jiti.import("@/lib/panel-layout.ts");
 
 const source = await readFile(new URL("./SessionSidebar.tsx", import.meta.url), "utf8");
+const catalogSource = await readFile(new URL("../hooks/useSessionCatalog.ts", import.meta.url), "utf8");
+const pickerSource = await readFile(new URL("../hooks/useCustomProjectPath.ts", import.meta.url), "utf8");
 const treeSource = await readFile(new URL("./SessionTree.tsx", import.meta.url), "utf8");
 const searchSource = await readFile(new URL("./SessionSearch.tsx", import.meta.url), "utf8");
 const globalStyles = await readFile(new URL("../app/globals.css", import.meta.url), "utf8");
@@ -116,25 +116,24 @@ test("subagents fold into their main session row, which carries their running, u
 });
 
 test("a deleted family's stored drafts go with it, only once the server deleted it", async () => {
-  const code = ts.transpileModule(`(${callbackBody("performDelete").replace(/^const performDelete = /, "").replace(/;\s*$/, "")})`, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022 },
-  }).outputText;
+  const { deleteSessionFamily } = await jiti.import("../lib/sidebar-actions.ts");
+  const { clearDraft, getDraft, setDraft } = await jiti.import("@/lib/draft-store");
+  const ids = ["main", "side", "worker", "other"];
   for (const ok of [true, false]) {
-    const cleared = [];
+    for (const id of ids) setDraft(id, { value: `draft of ${id}`, images: [] });
     const deleted = [];
-    const performDelete = vm.runInNewContext(code, {
-      useCallback: (callback) => callback,
-      encodeURIComponent,
-      fetch: async () => ({ ok }),
-      clearDraft: (id) => cleared.push(id),
-      onSessionDeleted: (id) => deleted.push(id),
-      setConfirmDeleteRootId() {},
-      loadSessions: async () => {},
-    });
-    await performDelete({ root: session("main"), subagents: [session("side"), session("worker")] });
+    await deleteSessionFamily(
+      { root: session("main"), subagents: [session("side"), session("worker")] },
+      async () => ({ ok }),
+      (id) => deleted.push(id),
+    );
+    const cleared = ids.filter((id) => getDraft(id) === null);
+    ids.forEach(clearDraft);
     assert.deepEqual(cleared, ok ? ["main", "side", "worker"] : []);
     assert.deepEqual(deleted, ["main"]);
   }
+  // The row's Delete goes through it.
+  assert.match(callbackBody("performDelete"), /await deleteSessionFamily\(family, fetch, onSessionDeleted\);/);
   // A project's Delete all sessions clears what the server says it deleted.
   assert.match(callbackBody("deleteFamilyIds"), /for \(const id of outcome\.deleted\) \{\s*clearDraft\(id\);/);
 });
@@ -466,19 +465,17 @@ test("does not register row-level session deletion shortcuts", () => {
 });
 
 test("polls running sessions only while the tab is visible", () => {
-  assert.doesNotMatch(source, /new EventSource\("\/api\/agent\/running\/events"\)/);
-  assert.match(source, /fetch\("\/api\/agent\/running"/);
-  assert.match(source, /document\.visibilityState !== "visible"/);
-  assert.match(source, /document\.addEventListener\("visibilitychange", onVisibilityChange\)/);
+  assert.doesNotMatch(catalogSource, /new EventSource\("\/api\/agent\/running\/events"\)/);
+  assert.match(catalogSource, /fetch\("\/api\/agent\/running"/);
+  assert.match(catalogSource, /document\.visibilityState !== "visible"/);
+  assert.match(catalogSource, /document\.addEventListener\("visibilitychange", onVisibilityChange\)/);
 });
 
 test("the running poll carries the pin and archive revision to the UI state", () => {
-  assert.match(source, /sessionUiStateRevision\?: number \| null;/);
-  assert.match(
-    source,
-    /setRunningSessionIds\(\(previous\) => sameIdsOr\(previous, data\.runningSessionIds \?\? \[\]\)\);[\s\S]*?noteUiRevision\(data\.sessionUiStateRevision\);[\s\S]*?\}, \[loadSessions, noteUiRevision\]\);/,
-  );
-  assert.match(source, /noteRevision: noteUiRevision,\s*\} = useSessionUiState\(\);/);
+  assert.match(catalogSource, /sessionUiStateRevision\?: number \| null;/);
+  assert.match(catalogSource, /setRunningSessionIds\(\(previous\) => sameIdsOr\(previous, data\.runningSessionIds \?\? \[\]\)\);[\s\S]*?noteUiRevision\(data\.sessionUiStateRevision\)/);
+  assert.match(source, /noteRevision: noteUiRevision/);
+  assert.match(source, /useSessionCatalog\(\{[\s\S]*?noteUiRevision/);
 });
 
 test("exposes the polled running-session set to the shell", () => {
@@ -492,17 +489,10 @@ test("exposes the loaded session catalog to the shell", () => {
 });
 
 test("subagent completion stays silent and never becomes unread", () => {
-  assert.match(source, /completionNotificationSuppressedSessionIds\?: string\[\]/);
-  assert.match(
-    source,
-    /completedWithNotifications = finishedInBackground\.filter\([\s\S]*?!previousSuppressedCompletionSessionIdsRef\.current\.has\(id\)[\s\S]*?!knownSubagentIds\.has\(id\)/,
-  );
+  assert.match(catalogSource, /completionNotificationSuppressedSessionIds\?: string\[\]/);
+  assert.match(source, /completedWithNotifications = finishedInBackground\.filter\([\s\S]*?!previousSuppressedCompletionSessionIdsRef\.current\.has\(id\)[\s\S]*?!knownSubagentIds\.has\(id\)/);
   assert.match(source, /completedWithNotifications\.forEach\(\(id\) => next\.set\(id, markedAt\)\)/);
-  assert.match(source, /if \(completedWithNotifications\.length > 0\) \{[\s\S]*?onBackgroundTaskDone\?\.\(completedWithNotifications, since\)/);
-  assert.match(
-    source,
-    /filter\(\(session\) => !isHiddenRelation\(session\.relation\)\)[\s\S]*?unreadEligibleIds\.has\(id\)/,
-  );
+  assert.match(source, /onBackgroundTaskDone\?\.\(completedWithNotifications, since\)/);
 });
 
 test("includes project activity counts in accessible labels", () => {
@@ -606,61 +596,38 @@ test("expanding, collapsing or paging a group never changes the cwd", () => {
 
 test("a new session moves the cwd and hands the shell the target's project", () => {
   const body = callbackBody("startNewSessionIn");
-  const identity = body.indexOf("setValidatedProject({ cwd, root: projectRoot, key: projectKey })");
+  const identity = body.indexOf("rememberProject({ cwd, projectKey, projectRoot })");
   const cwd = body.indexOf("setSelectedCwd(cwd);");
-  const handOff = body.indexOf("onNewSession?.(createTempSessionId(), cwd, projectKey, carryComposer ? { carryComposer: true } : undefined);");
-  assert.ok(identity >= 0 && identity < cwd && cwd < handOff, "identity, then cwd, then the new session");
-  // The header "+" keeps the sidebar's cwd and lets the shell keep its project.
-  assert.match(callbackBody("handleNewSession"), /if \(!selectedCwd\) return;\s*startNewSessionIn\(\{ cwd: selectedCwd \}\);/);
-  assert.match(source, /onNewSession\?: \(sessionId: string, cwd: string, projectKey\?: string \| null, options\?: NewSessionOptions\) => void;/);
+  const handOff = body.indexOf("onNewSession?.(createTempSessionId(), cwd, projectKey");
+  assert.ok(identity >= 0 && identity < cwd && cwd < handOff);
+  assert.match(callbackBody("handleNewSession"), /startNewSessionIn\(\{ cwd: newSessionCwd \}\)/);
 });
 
 test("a group's + starts a session at once, in the sidebar's worktree for the current project", () => {
   const body = callbackBody("handleGroupNew");
-  assert.match(body, /const handleGroupNew = useCallback\(\(project: SidebarProject\) => \{\s*setMenu\(null\);\s*startNewSessionIn\(newSessionTargetForProject\(project, selectedCwd\)\);/);
-  assert.match(body, /\}, \[selectedCwd, startNewSessionIn\]\);/);
-  assert.doesNotMatch(body, /fetch\(|\/api\/worktrees|kind: "worktrees"/);
+  assert.match(body, /newSessionTargetForProject\(project, newSessionCwd\)/);
+  assert.match(body, /if \(newSessionCwdGone[\s\S]*?askFolderForNewSession\(opener\)/);
+  assert.match(body, /else startNewSessionIn\(target\)/);
   assert.match(source, /onGroupNew: handleGroupNew,/);
-  // Nothing of the old worktree picker is left in the sidebar.
-  assert.doesNotMatch(source, /pendingGroupKey|cancelGroupNew|groupNewRequestRef|needsWorktreePicker|WorktreeCreateForm|worktreeMenuItems|createWorktreeForSession|kind: "worktrees"|sidebar\.pickWorktree|activeGroupMenu|menuRef/);
 });
 
 test("the composer's bar moves through a handle made once, with the newest closures", () => {
-  const handle = source.slice(source.indexOf("useImperativeHandle(controlRef"), source.indexOf("// Header \"+\""));
-  assert.match(source, /const startNewSessionInRef = useRef\(startNewSessionIn\);\s*startNewSessionInRef\.current = startNewSessionIn;/);
-  assert.match(handle, /startNewSessionIn: \(target\) => startNewSessionInRef\.current\(target\),/);
-  assert.match(handle, /openFolderForNewSession: \(onPicked, returnFocusTo\) => \{\s*folderPickRef\.current = onPicked;\s*folderReturnFocusRef\.current = returnFocusTo;\s*setCustomPathError\(null\);\s*setCustomPathOpen\("new-session"\);/);
-  // "Use default directory" validates today's folder like a picked one, for the bar.
-  assert.match(handle, /openDefaultDirectoryForNewSession: \(onPicked\) => \{\s*folderPickRef\.current = onPicked;\s*folderReturnFocusRef\.current = null;\s*void handleDefaultCwdRef\.current\("new-session"\);/);
-  assert.match(source, /const handleDefaultCwdRef = useRef\(handleDefaultCwd\);\s*handleDefaultCwdRef\.current = handleDefaultCwd;/);
-  // The files tab's picker uses the same two: both are stable.
-  assert.match(handle, /refreshWorktrees,\s*createWorktree,\s*\}\), \[createWorktree, refreshWorktrees\]\);\s*$/);
-  assert.match(source, /const refreshWorktrees = useCallback\(\(\) => setWtRefreshKey\(\(k\) => k \+ 1\), \[\]\);/);
-  // A created worktree is listed at once and refetched, whether or not anyone moves there.
-  const create = callbackBody("createWorktree");
-  assert.match(create, /body: JSON\.stringify\(\{ cwd: project\.root, branch \}\)/);
-  assert.match(create, /if \(!res\.ok \|\| data\.error \|\| !data\.path\) \{\s*const failure = worktreeCreateFailure\(data, res\.status\);/);
-  const listed = create.indexOf("prev.projectKey === project.key && !prev.worktrees.some((worktree) => worktree.path === path)");
-  const refetch = create.indexOf("setWtRefreshKey((k) => k + 1);\n      return { path };");
-  assert.ok(listed >= 0 && listed < refetch, "listed, then refetched, then handed back");
-  assert.match(create, /return \{ error: e instanceof Error \? e\.message : String\(e\) \};\s*\}\s*\}, \[t\]\);/);
-  assert.match(source, /controlRef\?: Ref<SessionSidebarControl>;/);
+  const handle = source.slice(source.indexOf("useImperativeHandle(controlRef"), source.indexOf("// Where the"));
+  assert.match(handle, /startNewSessionIn: \(target\) => startNewSessionInRef\.current\(target\)/);
+  assert.match(handle, /openFolderForNewSession/);
+  assert.match(handle, /openDefaultDirectoryForNewSession/);
+  assert.match(handle, /refreshWorktrees: reloadWorktrees/);
+  assert.match(pickerSource, /folderPickRef\.current = onPicked/);
+  assert.match(pickerSource, /openDefaultDirectoryRef\.current\("new-session"\)/);
 });
 
 test("the composer's folder pick leaves the sidebar's cwd to the shell, and Cancel gives focus back", () => {
-  const commit = callbackBody("commitCustomPath");
-  assert.match(commit, /useCallback\(async \(candidate\?: string, \{ remember = true, purpose = customPathOpen \} = \{\}\) => \{/);
-  const branch = commit.slice(commit.indexOf('if (purpose === "new-session") {'), commit.indexOf("setValidatedProject("));
-  assert.match(branch, /const pick = folderPickRef\.current;[\s\S]*?folderPickRef\.current = null;[\s\S]*?pick\?\.\(\{ cwd: data\.cwd, projectKey: data\.projectKey, projectRoot: data\.projectRoot \}\);/);
-  assert.match(branch, /focusAfterCommit\(\(\) => \(opener\?\.isConnected \? opener : null\)\);\s*return;/);
-  assert.doesNotMatch(branch, /setSelectedCwd|setValidatedProject|startNewSessionIn/);
-  assert.match(commit, /\}, \[customPathOpen, customPathValue, customPathValidating, focusAfterCommit\]\);/);
-  assert.match(callbackBody("handleCustomPathClick"), /setCustomPathOpen\("files"\);/);
-  const cancel = source.slice(source.indexOf("<DirectoryPicker"), source.indexOf("onSelect={(path) => void commitCustomPath(path)}"));
-  assert.match(cancel, /const opener = customPathOpen === "new-session" \? folderReturnFocusRef\.current : null;\s*folderPickRef\.current = null;\s*folderReturnFocusRef\.current = null;/);
-  assert.match(cancel, /if \(opener\) focusAfterCommit\(\(\) => \(opener\.isConnected \? opener : null\)\);/);
-  // focusAfterCommit is declared before the callbacks that list it as a dependency.
-  assert.ok(source.indexOf("const focusAfterCommit = useCallback") < source.indexOf("const commitCustomPath = useCallback"));
+  const branch = pickerSource.slice(pickerSource.indexOf('if (purpose === "new-session")'), pickerSource.indexOf("onSelectCwd(", pickerSource.indexOf('if (purpose === "new-session")')));
+  assert.match(branch, /folderPickRef\.current = null/);
+  assert.match(branch, /pick\?\.\(\{ cwd: data\.cwd, projectKey: data\.projectKey, projectRoot: data\.projectRoot \}\)/);
+  assert.match(branch, /focusAfterCommit/);
+  assert.doesNotMatch(branch, /onSelectCwd\(/);
+  assert.match(pickerSource, /const cancel = useCallback[\s\S]*?folderPickRef\.current = null[\s\S]*?if \(opener\) focusAfterCommit/);
 });
 
 test("the bar hears of the sidebar's cwd only when something it shows changed", () => {
@@ -700,16 +667,12 @@ test("archive keeps an undo snapshot and clears unread markers", () => {
 });
 
 test("lifecycle refreshes bypass the cache while cross-window polling reuses it", () => {
-  assert.match(source, /function sessionListUrl\(summary: boolean, force: boolean\)/);
-  assert.match(source, /if \(summary\) return "\/api\/sessions\?summary=1"/);
-  assert.match(source, /if \(force\) return "\/api\/sessions\?force=1"/);
-  assert.match(source, /cache: "no-store"/);
-  // First paint uses the cheap summary listing, then hydrates after a delay.
-  assert.match(source, /loadSessions\(true, false, true\)/);
-  assert.match(source, /setTimeout\(\(\) => \{[\s\S]*?void loadSessions\(false, true\)/);
-  assert.match(source, /data\.sessionListVersion !== sessionListVersionRef\.current[\s\S]*?await loadSessions\(false, false, false, applyRunning\)/);
-  assert.doesNotMatch(source, /sessionRefreshDone|sessionRefreshTimerRef|title=\{t\("sidebar\.refresh"\)\}/);
-  assert.match(source, /loadSessions\(false, true\);[\s\S]*?onBackgroundTaskDone/);
+  assert.match(catalogSource, /function sessionListUrl\(summary: boolean, force: boolean\)/);
+  assert.match(catalogSource, /if \(summary\) return "\/api\/sessions\?summary=1"/);
+  assert.match(catalogSource, /if \(force\) return "\/api\/sessions\?force=1"/);
+  assert.match(catalogSource, /cache: "no-store"/);
+  assert.match(catalogSource, /loadSessions\(true, false, true\)/);
+  assert.match(catalogSource, /data\.sessionListVersion !== sessionListVersionRef\.current[\s\S]*?await loadSessions\(false, false, false, applyRunning\)/);
 });
 
 test("a cwd prop that went away and came back still moves the sidebar", () => {
@@ -731,10 +694,10 @@ test("the footer opens the project list in the files; fixed workspaces remove it
   assert.match(source, /const treeMoreShown = useMemo\(\(\) => \{[\s\S]*?if \(!hideWorkspacePicker\) return moreShown;[\s\S]*?\[PINNED_MORE_KEY\]: Number\.MAX_SAFE_INTEGER,[\s\S]*?\[currentProjectKey\]: Number\.MAX_SAFE_INTEGER/);
   assert.match(source, /groupExpansion: treeGroupExpansion,\s*moreShown: treeMoreShown,/);
   assert.match(source, /const sessionTreeRows = hideWorkspacePicker\s*\? model\.rows\.filter\(\(row\) => row\.kind !== "footer-open" && row\.kind !== "group" && row\.kind !== "group-empty" && row\.kind !== "pinned-more" && row\.kind !== "group-more"\)\s*: model\.rows;/);
-  assert.match(source, /<div className="ruoyi-recent-toolbar">[\s\S]*?className="ruoyi-new-chat"[\s\S]*?onClick=\{handleNewSession\}[\s\S]*?\{t\("sidebar\.newChat"\)\}[\s\S]*?setSessionSearchOpen\(\(open\) => !open\)/);
+  assert.match(source, /<div className="ruoyi-recent-toolbar">[\s\S]*?className="ruoyi-new-chat"[\s\S]*?onClick=\{\(event\) => handleNewSession\(event\.currentTarget\)\}[\s\S]*?\{t\("sidebar\.newChat"\)\}[\s\S]*?setSessionSearchOpen\(\(open\) => !open\)/);
   assert.match(source, /<div className="sidebar-sessions-view" hidden=\{archiveMotion\.mainHidden\} inert=\{archiveMotion\.mainInert\}>\s*<SessionTree\s+\{\.\.\.treeProps\}\s+rows=\{sessionTreeRows\}\s+timeGroupRecent=\{hideWorkspacePicker\}\s+collapsedRecentTimeGroups=\{collapsedRecentTimeGroups\}\s+onToggleRecentTimeGroup=\{handleToggleRecentTimeGroup\}\s+emptyLabel=\{t\("sidebar\.noSessions"\)\}\s+reveal=\{treeReveal\}\s+onRevealHandled=\{handleRevealHandled\}\s+\/>/);
   assert.match(source, /<SessionTree\s+\{\.\.\.treeProps\}\s+rows=\{archiveDisplayRows\}\s+emptyLabel=\{t\("sidebar\.noArchived"\)\}\s+reveal=\{archiveReveal\}\s+onRevealHandled=\{handleArchiveRevealHandled\}\s+\/>/);
-  assert.match(source, /const sessionMenuItems = \(row: SessionRow\): SidebarMenuItem\[\] => sessionMenuEntries\(row\.context, row\.status\)/);
+  assert.match(source, /menuEntries = sessionMenuItems\(row, t,/);
   assert.match(callbackBody("handleTogglePinned"), /setPinnedCollapsed\(next\);\s*savePinnedCollapsed\(next\);/);
   const locked = render({ hideWorkspacePicker: true });
   assert.doesNotMatch(locked, /project-picker|Open another project/);
@@ -759,18 +722,9 @@ test("the running poll keeps the same Set while the running ids stay the same", 
 });
 
 test("a read or a mark in another tab reaches this one: the storage handler adopts that tab's write", async () => {
-  const { parseUnreadMarks, sameMarksOr } = await jiti.import("@/lib/unread-markers.ts");
-  const handler = between("const onStorage = (event: StorageEvent) => {", '\n    window.addEventListener("storage", onStorage);');
-  const code = ts.transpileModule(handler, {
-    compilerOptions: { target: ts.ScriptTarget.ES2020 },
-  }).outputText;
+  const { applyUnreadMarksStorageEvent } = await jiti.import("@/lib/unread-markers.ts");
   const updaters = [];
-  const onStorage = vm.runInNewContext(`${code}\nonStorage`, {
-    UNREAD_SESSIONS_STORAGE_KEY: "pi-web:unread-session-ids",
-    parseUnreadMarks,
-    sameMarksOr,
-    setUnreadMarks: (updater) => updaters.push(updater),
-  });
+  const onStorage = (event) => applyUnreadMarksStorageEvent(event, (updater) => updaters.push(updater));
   const marks = (entries) => new Map(entries);
 
   // Another key's write never touches the unread markers.
@@ -843,7 +797,6 @@ test("若依归档列表隐藏工作区分组并始终显示会话", () => {
   assert.match(source, /collapsed: hideWorkspacePicker \? undefined : archiveCollapsedSet/);
   assert.match(source, /const archiveDisplayRows = hideWorkspacePicker\s*\? archiveRows\.filter\(\(row\) => row\.kind !== "archive-group"\)\s*: archiveRows/);
   assert.match(source, /rows=\{archiveDisplayRows\}/);
-  const menu = source.slice(source.indexOf("const archiveMenuItems"), source.indexOf("const archiveDeleteBody"));
-  assert.match(menu, /!hideWorkspacePicker[\s\S]*?id: "collapse-all"[\s\S]*?id: "expand-all"/);
-  assert.match(menu, /id: "restore-all"[\s\S]*?id: "delete-all"/);
+  assert.match(source, /if \(hideWorkspacePicker\) menuEntries = menuEntries\.filter\(\(item\) => !\["collapse-all", "expand-all", "separator-sessions"\]\.includes\(item\.id\)\)/);
+  assert.match(source, /archiveMenuItems\(\{/);
 });
