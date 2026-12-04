@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { abortSubagent, getSubagentRun, steerSubagent } from "@/lib/rpc-manager";
 import { isRuoyiAccessDenied, requireIntegrationSessionAccess } from "@/lib/ruoyi-session-access";
-import { errorMessage } from "@/lib/errors";
+import { errorMessage, httpErrorStatus } from "@/lib/errors";
 
 async function authorizeSubagent(request: Request, id: string, permission: "get_subagent_result" | "steer_subagent") {
   const run = await getSubagentRun(id);
@@ -53,7 +53,6 @@ export async function POST(
     }
     return NextResponse.json({ ok: true, run: await getSubagentRun(id) });
   } catch (error) {
-    const message = errorMessage(error);
-    return NextResponse.json({ error: message }, { status: message.includes("not running") ? 409 : 500 });
+    return NextResponse.json({ error: errorMessage(error) }, { status: httpErrorStatus(error) });
   }
 }

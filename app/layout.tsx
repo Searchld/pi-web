@@ -12,6 +12,9 @@ import "./ruoyi-theme.css";
 import "./settings.css";
 import "./sidebar.css";
 import "./sidebar-menu.css";
+import "./debug-panel.css";
+import "./system-panels.css";
+import "./session-info.css";
 
 const isRuoyiIntegration = isRuoyiIntegrationEnabled();
 const applicationName = isRuoyiIntegration ? "Web Agent" : "Pi Web";
